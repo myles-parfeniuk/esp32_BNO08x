@@ -86,6 +86,8 @@ bool BNO08xRpt::disable(sh2_SensorConfig_t sensor_cfg)
         // clear the event group bit (this is redundant if called from BNO08x::disable_all_reports())
         xEventGroupClearBits(sync_ctx->evt_grp_rpt_en, rpt_bit);
 
+        vTaskDelay(30UL / portTICK_PERIOD_MS); // delay outside data_lock so data_proc_task is not blocked
+
         // remove report ID from enabled report IDs
         lock_user_data();
         for (int i = 0; i < sync_ctx->en_report_ids.size(); i++)
@@ -97,8 +99,7 @@ bool BNO08xRpt::disable(sh2_SensorConfig_t sensor_cfg)
             }
         }
 
-        vTaskDelay(30UL / portTICK_PERIOD_MS); // delay a bit to allow command to execute
-        period_us = 0UL;                       // update the period
+        period_us = 0UL; // update the period
         last_cfg = BNO08xPrivateTypes::default_sensor_cfg;
 
         if (idx != -1)
