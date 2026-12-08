@@ -1353,9 +1353,12 @@ bool BNO08x::calibration_turntable_start(uint32_t period_us)
 */
 
 /**
- * @brief Enables dynamic/motion engine calibration for specified sensor(s), see ref. manual 6.4.6.1
+ * @brief Enables dynamic/motion engine calibration for specified sensor(s), see ref. manual 6.4.6.1.
  *
- * @param sensor The sensor(s) to enable dynamic/ME calibration for.
+ * Preserves any previously enabled calibration flags by OR-ing the requested sensor(s) with the
+ * current configuration (symmetric with dynamic_calibration_disable()).
+ *
+ * @param sensor The sensor(s) to enable dynamic/ME calibration for (may be OR'd with operator|).
  *
  * @return True if enable dynamic/ME calibration succeeded.
  */
@@ -1369,14 +1372,36 @@ static uint8_t s_cached_cal_config = 0;
 bool BNO08x::dynamic_calibration_enable(BNO08xCalSel sensor)
 {
     int op_success = SH2_ERR;
+    uint8_t active_sensors = 0U;
+
+    if (sensor == BNO08xCalSel::all)
+    {
+        lock_sh2_HAL();
+        op_success = sh2_setCalConfig(static_cast<uint8_t>(sensor));
+        unlock_sh2_HAL();
+
+        if (op_success == SH2_OK)
+            s_cached_cal_config = static_cast<uint8_t>(sensor);
+
+        return (op_success == SH2_OK);
+    }
 
     lock_sh2_HAL();
-    op_success = sh2_setCalConfig(static_cast<uint8_t>(sensor));
+    op_success = sh2_getCalConfig(&active_sensors);
     unlock_sh2_HAL();
 
-    if (op_success == SH2_OK) {
-        s_cached_cal_config = static_cast<uint8_t>(sensor);
+    if (op_success == SH2_OK)
+    {
+        active_sensors |= static_cast<uint8_t>(sensor);
+
+        lock_sh2_HAL();
+        op_success = sh2_setCalConfig(active_sensors);
+        unlock_sh2_HAL();
+
+        if (op_success == SH2_OK)
+            s_cached_cal_config = active_sensors;
     }
+
     return (op_success == SH2_OK);
 }
 

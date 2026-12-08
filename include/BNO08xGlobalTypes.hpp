@@ -89,6 +89,16 @@ enum class BNO08xCalSel : uint8_t
     all = (SH2_CAL_ACCEL | SH2_CAL_GYRO | SH2_CAL_MAG | SH2_CAL_PLANAR)
 };
 
+constexpr inline BNO08xCalSel operator|(BNO08xCalSel lhs, BNO08xCalSel rhs)
+{
+    return static_cast<BNO08xCalSel>(static_cast<uint8_t>(lhs) | static_cast<uint8_t>(rhs));
+}
+
+constexpr inline BNO08xCalSel operator&(BNO08xCalSel lhs, BNO08xCalSel rhs)
+{
+    return static_cast<BNO08xCalSel>(static_cast<uint8_t>(lhs) & static_cast<uint8_t>(rhs));
+}
+
 /// @brief Reason for previous IMU reset (returned by get_reset_reason())
 enum class BNO08xResetReason : uint8_t
 {
