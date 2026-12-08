@@ -140,15 +140,8 @@ bool BNO08xRpt::register_cb(std::function<void(void)> cb_fxn)
  */
 bool BNO08xRpt::has_new_data()
 {
-    bool new_data = false;
-
-    if (xEventGroupGetBits(sync_ctx->evt_grp_rpt_data_available) & rpt_bit)
-    {
-        new_data = true;
-        xEventGroupClearBits(sync_ctx->evt_grp_rpt_data_available, rpt_bit);
-    }
-
-    return new_data;
+    // Atomically read and clear the bit so a report arriving between GetBits and ClearBits cannot be lost
+    return (xEventGroupClearBits(sync_ctx->evt_grp_rpt_data_available, rpt_bit) & rpt_bit) != 0U;
 }
 
 /**
