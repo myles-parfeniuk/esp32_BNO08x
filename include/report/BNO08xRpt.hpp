@@ -37,9 +37,10 @@ class BNO08xRpt
 
     protected:
         uint8_t ID;                  ///< Report ID, ex. SH2_ACCELERATION.
-        EventBits_t rpt_bit;         ///< Respective enable and data bit for report in evt_grp_rpt_en and evt_grp_rpt_data
+        EventBits_t rpt_bit;         ///< Respective enable and data bit for report in evt_grp_rpt_en(_ext) and evt_grp_rpt_data(_ext)
         uint32_t period_us;          ///< The period/interval of the report in microseconds.
         sh2_SensorConfig_t last_cfg; ///< Last sensor configuration applied via rpt_enable(), preserved across IMU resets.
+        bool use_ext_evt_grp;        ///< True when rpt_bit belongs to evt_grp_rpt_en_ext / evt_grp_rpt_data_available_ext.
         BNO08xPrivateTypes::bno08x_sync_ctx_t* sync_ctx;
 
         bool rpt_enable(uint32_t time_between_reports, sh2_SensorConfig_t sensor_cfg = BNO08xPrivateTypes::default_sensor_cfg);
@@ -50,23 +51,25 @@ class BNO08xRpt
          *
          * Construct a BNO08xRpt object for managing a BNO08x sensor report.
          *
-         * @param imu Pointer to BNO08x imu object.
-         * @param report_ID Report ID, ex. SH2_ACCELERATION.
-         *  @param rpt_bit Respective enable bit for report in BNO08x::evt_grp_report_en.
-         *  @param period_us The period/interval of the report in microseconds.
+         * @param ID Report ID, ex. SH2_ACCELERATION.
+         * @param rpt_bit Respective enable bit for report in evt_grp_rpt_en (or evt_grp_rpt_en_ext if use_ext_evt_grp is true).
+         * @param sync_ctx Synchronization context shared across driver tasks and reports.
+         * @param use_ext_evt_grp Set true for reports allocated in the extended event group.
          *
          * @return void, nothing to return
          */
-        BNO08xRpt(uint8_t ID, EventBits_t rpt_bit, BNO08xPrivateTypes::bno08x_sync_ctx_t* sync_ctx)
+        BNO08xRpt(uint8_t ID, EventBits_t rpt_bit, BNO08xPrivateTypes::bno08x_sync_ctx_t* sync_ctx, bool use_ext_evt_grp = false)
             : ID(ID)
             , rpt_bit(rpt_bit)
             , period_us(0UL)
             , last_cfg(BNO08xPrivateTypes::default_sensor_cfg)
+            , use_ext_evt_grp(use_ext_evt_grp)
             , sync_ctx(sync_ctx)
 
         {
         }
 
+        bool is_enabled();
         void unlock_sh2_HAL();
         void lock_sh2_HAL();
         void unlock_user_data();

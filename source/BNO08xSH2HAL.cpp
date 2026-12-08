@@ -89,6 +89,9 @@ int BNO08xSH2HAL::spi_read(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len, uint
 /**
  * @brief SPI tx callback for sh2 HAL lib.
  *
+ * If HINTN is currently idle HIGH and PS0/WAKE (imu_config.io_wake) is configured,
+ * pulses PS0/WAKE active-LOW to wake a sleeping/idle BNO08x so it asserts HINTN.
+ *
  * @param self sh2 HAL lib object being used with BNO08x driver instance.
  * @param pBuffer Buffer containing data to write.
  * @param len Length in bytes to write.
@@ -97,6 +100,12 @@ int BNO08xSH2HAL::spi_read(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len, uint
  */
 int BNO08xSH2HAL::spi_write(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len)
 {
+    // If BNO08x is idle/asleep (HINTN HIGH) and PS0/WAKE is wired, assert wake before waiting for HINTN
+    if ((imu->imu_config.io_wake != GPIO_NUM_NC) && (gpio_get_level(imu->imu_config.io_int) != 0))
+    {
+        imu->pulse_wake();
+    }
+
     // hint never asserted, fail transaction
     if (!spi_wait_for_int())
         return 0;

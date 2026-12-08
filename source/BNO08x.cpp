@@ -5,6 +5,7 @@
 
 #include "BNO08x.hpp"
 #include "BNO08xPrivateTypes.hpp"
+#include <esp_rom_sys.h>
 
 using namespace BNO08xPrivateTypes;
 
@@ -26,6 +27,7 @@ BNO08x::BNO08x(bno08x_config_t imu_config)
     , queue_rx_sensor_event(xQueueCreate(24, sizeof(sh2_SensorEvent_t)))
     , queue_cb_report_id(xQueueCreate(CONFIG_ESP32_BNO08X_CB_QUEUE_SZ, sizeof(uint8_t)))
     , last_hint_ts_us(0UL)
+    , awaiting_first_hint(true)
     , imu_config(imu_config)
 {
 }
@@ -64,6 +66,8 @@ BNO08x::~BNO08x()
     vEventGroupDelete(sync_ctx.evt_grp_task);
     vEventGroupDelete(sync_ctx.evt_grp_rpt_en);
     vEventGroupDelete(sync_ctx.evt_grp_rpt_data_available);
+    vEventGroupDelete(sync_ctx.evt_grp_rpt_en_ext);
+    vEventGroupDelete(sync_ctx.evt_grp_rpt_data_available_ext);
 
     // delete all queues
     vQueueDelete(queue_rx_sensor_event);
@@ -378,7 +382,7 @@ void BNO08x::handle_sensor_report(sh2_SensorValue_t* sensor_val)
     BNO08xRpt* rpt = it->second;
 
     // send report ids to cb_task for callback execution (only if this report is enabled)
-    if (rpt->rpt_bit & xEventGroupGetBits(sync_ctx.evt_grp_rpt_en))
+    if (rpt->is_enabled())
     {
         // update respective report with new data
         rpt->update_data(sensor_val);
@@ -554,10 +558,12 @@ esp_err_t BNO08x::init_gpio_outputs()
 {
     esp_err_t ret = ESP_OK;
 
-    // configure output(s) (CS, RST)
+    // configure output(s) (CS, RST, and optional PS0/WAKE)
     gpio_config_t outputs_config;
 
     outputs_config.pin_bit_mask = ((1ULL << imu_config.io_cs) | (1ULL << imu_config.io_rst));
+    if (imu_config.io_wake != GPIO_NUM_NC)
+        outputs_config.pin_bit_mask |= (1ULL << imu_config.io_wake);
 
     outputs_config.mode = GPIO_MODE_OUTPUT;
     outputs_config.pull_down_en = GPIO_PULLDOWN_DISABLE;
@@ -569,7 +575,7 @@ esp_err_t BNO08x::init_gpio_outputs()
     {
         // clang-format off
         #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
-        ESP_LOGE(TAG, "Initialization failed, failed to configure CS, and RST gpio.");
+        ESP_LOGE(TAG, "Initialization failed, failed to configure CS, RST, and WAKE gpio.");
         #endif
         // clang-format on
     }
@@ -603,6 +609,8 @@ esp_err_t BNO08x::init_gpio()
 
     gpio_set_level(imu_config.io_cs, 1);
     gpio_set_level(imu_config.io_rst, 1);
+    if (imu_config.io_wake != GPIO_NUM_NC)
+        gpio_set_level(imu_config.io_wake, 1); // PS0 must be HIGH at reset to select SPI mode
 
     return ret;
 }
@@ -928,6 +936,21 @@ esp_err_t BNO08x::deinit_gpio_outputs()
         return ret;
     }
 
+    if (imu_config.io_wake != GPIO_NUM_NC)
+    {
+        ret = gpio_reset_pin(imu_config.io_wake);
+        if (ret != ESP_OK)
+        {
+            // clang-format off
+            #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+            ESP_LOGE(TAG, "Deconstruction failed, could not reset gpio WAKE pin to default state.");
+            #endif
+            // clang-format on
+
+            return ret;
+        }
+    }
+
     return ret;
 }
 
@@ -1201,6 +1224,7 @@ bool BNO08x::disable_all_reports()
     int attempts = 0;
 
     xEventGroupClearBits(sync_ctx.evt_grp_rpt_en, EVT_GRP_RPT_ALL);
+    xEventGroupClearBits(sync_ctx.evt_grp_rpt_en_ext, EVT_GRP_RPT_EXT_ALL);
 
     while (attempts < TOTAL_RPT_COUNT)
     {
@@ -1304,6 +1328,237 @@ bool BNO08x::sleep()
     unlock_sh2_HAL();
 
     return (op_success == SH2_OK);
+}
+
+/**
+ * @brief Configures a wakeup-enabled SH-2 motion sensor, puts the BNO08x into SH-2 sleep mode,
+ * drains any pending SH-2 responses until HINTN settles HIGH, and suspends the HINTN interrupt
+ * so the host MCU can safely arm active-LOW EXT0/GPIO deep-sleep wakeup.
+ *
+ * When PS0/WAKE (imu_config.io_wake) is wired to a GPIO, SPI writes automatically wake the hub
+ * even when no periodic reports are active. When io_wake == GPIO_NUM_NC, the wakeup sensor is
+ * configured before disabling active reports so periodic HINT pulses remain available to clock
+ * out the configuration and sleep commands without timing out.
+ *
+ * The stability detector reports both entry into and exit from a stable state (SH-2 Reference
+ * Manual 6.5.35), and declares "stable" only after the device stays below its acceleration
+ * threshold for the time threshold (default 500 ms, datasheet 2.4.1). So for STABILITY_DETECTOR this
+ * waits for that first report before sleeping: otherwise the "stable entered" report would arrive
+ * just after the host went to sleep and wake it straight back up. A first report of "stable exited"
+ * means the device is moving and aborts. If no report arrives within stable_timeout_ms (the hub
+ * already considered the device stable), sleep proceeds as nothing is pending.
+ *
+ * @param source Wakeup sensor to arm (default: STABILITY_DETECTOR, lowest power accel-only).
+ * @param settle_timeout_ms Maximum time to wait for HINTN to settle continuously HIGH (ms).
+ * @param report_interval_us Internal report/evaluation interval for the wake sensor (us).
+ * @param stable_timeout_ms STABILITY_DETECTOR only: maximum wait for its first report (ms); must
+ * exceed the stability detector's time threshold.
+ *
+ * @return True if BNO08x is asleep, HINTN is idle HIGH, and HINTN ISR is disabled for host sleep.
+ */
+bool BNO08x::enter_wake_on_motion_sleep(
+        BNO08xWakeSource source, uint32_t settle_timeout_ms, uint32_t report_interval_us, uint32_t stable_timeout_ms)
+{
+    sh2_SensorConfig_t wake_cfg = BNO08xPrivateTypes::default_sensor_cfg;
+    wake_cfg.wakeupEnabled = true;
+    wake_cfg.alwaysOnEnabled = true;
+    wake_cfg.changeSensitivityEnabled = true;
+    wake_cfg.changeSensitivity = 0U;
+    wake_cfg.reportInterval_us = report_interval_us;
+
+    BNO08xRpt* wake_rpt = nullptr;
+    switch (source)
+    {
+        case BNO08xWakeSource::PICKUP_DETECTOR:
+            wake_rpt = &rpt.pickup_detector;
+            break;
+        case BNO08xWakeSource::SIGNIFICANT_MOTION:
+            wake_rpt = &rpt.significant_motion;
+            break;
+        case BNO08xWakeSource::SHAKE_DETECTOR:
+            wake_rpt = &rpt.shake_detector;
+            break;
+        case BNO08xWakeSource::STABILITY_DETECTOR:
+        default:
+            wake_rpt = &rpt.stability_detector;
+            break;
+    }
+
+    // Discard any stale stability detector data so only reports caused by this enable are seen below.
+    if (source == BNO08xWakeSource::STABILITY_DETECTOR)
+        (void) rpt.stability_detector.has_new_data();
+
+    if (imu_config.io_wake != GPIO_NUM_NC)
+    {
+        // With PS0/WAKE wired, we can safely disable all reports first and still clock out subsequent SPI writes.
+        if (!disable_all_reports())
+        {
+            // clang-format off
+            #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+            ESP_LOGE(TAG, "enter_wake_on_motion_sleep(): failed to disable active reports");
+            #endif
+            // clang-format on
+            return false;
+        }
+
+        if (!wake_rpt->enable(report_interval_us, wake_cfg))
+        {
+            // clang-format off
+            #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+            ESP_LOGE(TAG, "enter_wake_on_motion_sleep(): failed to enable wake sensor 0x%02X", wake_rpt->ID);
+            #endif
+            // clang-format on
+            return false;
+        }
+
+        if ((source == BNO08xWakeSource::STABILITY_DETECTOR) && !wait_for_stability_entered(stable_timeout_ms))
+            return false;
+
+        if (!sleep())
+        {
+            // clang-format off
+            #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+            ESP_LOGE(TAG, "enter_wake_on_motion_sleep(): sh2_devSleep() failed");
+            #endif
+            // clang-format on
+            return false;
+        }
+    }
+    else
+    {
+        // Without PS0/WAKE, configure the wake sensor and issue sh2_devSleep() BEFORE disabling
+        // periodic reports (sh2_devSleep() suspends all non-alwaysOn/non-wake sensors automatically),
+        // keeping HINTN pulses alive for the SPI writes.
+        if (!wake_rpt->enable(report_interval_us, wake_cfg))
+        {
+            // clang-format off
+            #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+            ESP_LOGE(TAG, "enter_wake_on_motion_sleep(): failed to enable wake sensor 0x%02X", wake_rpt->ID);
+            #endif
+            // clang-format on
+            return false;
+        }
+
+        if ((source == BNO08xWakeSource::STABILITY_DETECTOR) && !wait_for_stability_entered(stable_timeout_ms))
+            return false;
+
+        if (!sleep())
+        {
+            // clang-format off
+            #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+            ESP_LOGE(TAG, "enter_wake_on_motion_sleep(): sh2_devSleep() failed");
+            #endif
+            // clang-format on
+            return false;
+        }
+    }
+
+    // Drain any remaining SH-2 command ACKs / in-flight reports until HINTN stays HIGH continuously for 50 ms
+    const uint32_t poll_step_ms = 10UL;
+    const uint32_t required_high_ms = 50UL;
+    uint32_t high_ms = 0UL;
+    uint32_t elapsed_ms = 0UL;
+
+    while (elapsed_ms < settle_timeout_ms)
+    {
+        vTaskDelay(pdMS_TO_TICKS(poll_step_ms));
+        elapsed_ms += poll_step_ms;
+
+        if (gpio_get_level(imu_config.io_int) == 1)
+        {
+            high_ms += poll_step_ms;
+            if (high_ms >= required_high_ms)
+                break;
+        }
+        else
+        {
+            high_ms = 0UL;
+            // Nudge service task in case a falling edge was already serviced
+            xEventGroupSetBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
+        }
+    }
+
+    if (high_ms < required_high_ms)
+    {
+        // clang-format off
+        #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+        ESP_LOGW(TAG, "enter_wake_on_motion_sleep(): HINTN did not settle HIGH within %lu ms", settle_timeout_ms);
+        #endif
+        // clang-format on
+        on();
+        return false;
+    }
+
+    // Freeze HINTN ISR and verify under sh2_HAL_lock that no transaction is active and HINTN is still HIGH
+    lock_sh2_HAL();
+    gpio_intr_disable(imu_config.io_int);
+    xEventGroupClearBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
+    bool hint_idle = (gpio_get_level(imu_config.io_int) == 1);
+    unlock_sh2_HAL();
+
+    if (!hint_idle)
+    {
+        // Motion occurred right as we disabled the interrupt; re-arm ISR and abort sleep cleanly
+        gpio_intr_enable(imu_config.io_int);
+        xEventGroupSetBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
+        on();
+        return false;
+    }
+
+    return true;
+}
+
+/**
+ * @brief Waits for the stability detector's first report after it was enabled.
+ *
+ * @param timeout_ms Maximum time to wait for the first report (ms).
+ *
+ * @return False if the first report says the device left the stable state (it is moving), true if
+ * it entered the stable state or no report arrived within timeout_ms.
+ */
+bool BNO08x::wait_for_stability_entered(uint32_t timeout_ms)
+{
+    const uint32_t poll_step_ms = 10UL;
+
+    for (uint32_t elapsed_ms = 0UL; elapsed_ms < timeout_ms; elapsed_ms += poll_step_ms)
+    {
+        if (rpt.stability_detector.has_new_data())
+        {
+            const uint16_t stability = rpt.stability_detector.get().stability;
+
+            if (stability & STABILITY_EXITED)
+            {
+                // clang-format off
+                #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
+                ESP_LOGW(TAG, "enter_wake_on_motion_sleep(): device is moving, not sleeping");
+                #endif
+                // clang-format on
+                return false;
+            }
+
+            if (stability & STABILITY_ENTERED)
+                return true;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(poll_step_ms));
+    }
+
+    return true; // no report: nothing is pending that would wake the host
+}
+
+/**
+ * @brief Re-enables the HINTN interrupt and sends SH-2 ON command after wake-on-motion sleep
+ * (useful if the host wakes from light sleep or aborts deep sleep without resetting).
+ *
+ * @return True if BNO08x transitioned back to ON state.
+ */
+bool BNO08x::wake_from_sleep()
+{
+    gpio_intr_enable(imu_config.io_int);
+    if (gpio_get_level(imu_config.io_int) == 0)
+        xEventGroupSetBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
+
+    return on();
 }
 
 /**
@@ -1916,6 +2171,41 @@ esp_err_t BNO08x::wait_for_reset()
 }
 
 /**
+ * @brief Asserts the optional active-LOW PS0/WAKE pin to wake BNO08x for a host-initiated SPI transfer.
+ *
+ * Per BNO08x datasheet section 1.2.4.3 and Fig. 6-11, PS0/WAKE is driven LOW and kept LOW until the
+ * BNO08x answers by asserting HINTN (t_wk is 150 us typical; no maximum is specified), then released.
+ * If HINTN does not assert within WAKE_HOLD_MAX_US the pin is released anyway and the caller's
+ * normal HINTN wait (wait_for_hint()) decides the outcome.
+ *
+ * Does nothing between a reset and the first HINTN assertion after it: the datasheet (section 1.2.4,
+ * SPI connection note 5) requires PS0 to stay HIGH from before reset until after the first H_INTN
+ * assertion, because PS0 also selects the host interface during that window.
+ *
+ * @return void, nothing to return
+ */
+void BNO08x::pulse_wake()
+{
+    if (imu_config.io_wake == GPIO_NUM_NC)
+        return;
+
+    if (awaiting_first_hint)
+        return; // still selecting its host interface after reset; PS0 must stay HIGH
+
+    gpio_set_level(imu_config.io_wake, 0);
+
+    // Busy-wait (short, bounded): the caller holds the sh2 HAL lock and the wake is ~150 us.
+    for (uint32_t waited_us = 0; waited_us < WAKE_HOLD_MAX_US; waited_us += WAKE_POLL_US)
+    {
+        if (gpio_get_level(imu_config.io_int) == 0)
+            break;
+        esp_rom_delay_us(WAKE_POLL_US);
+    }
+
+    gpio_set_level(imu_config.io_wake, 1);
+}
+
+/**
  * @brief Toggles reset gpio pin for hard reset of BNO08x device.
  *
  *
@@ -1926,6 +2216,10 @@ void BNO08x::toggle_reset()
     gpio_intr_disable(imu_config.io_int); // disable interrupts before reset
 
     gpio_set_level(imu_config.io_cs, 1);
+    if (imu_config.io_wake != GPIO_NUM_NC)
+        gpio_set_level(imu_config.io_wake, 1); // PS0 must be HIGH across reset to select SPI mode
+
+    awaiting_first_hint = true; // no PS0/WAKE pulses until the BNO08x has selected SPI (see pulse_wake())
 
     gpio_set_level(imu_config.io_rst, 0); // set reset pin low
     vTaskDelay(HARD_RESET_DELAY_MS);      // 10ns min, set to larger delay to let things stabilize(Anton)
@@ -1942,7 +2236,6 @@ void BNO08x::toggle_reset()
  */
 esp_err_t BNO08x::re_enable_reports()
 {
-    EventBits_t report_en_bits = xEventGroupGetBits(sync_ctx.evt_grp_rpt_en);
     lock_user_data();
     etl::vector<uint8_t, TOTAL_RPT_COUNT> ids_snapshot = sync_ctx.en_report_ids;
     unlock_user_data();
@@ -1961,7 +2254,7 @@ esp_err_t BNO08x::re_enable_reports()
             continue;
         }
 
-        if (rpt->rpt_bit & report_en_bits)
+        if (rpt->is_enabled())
         {
             if (!rpt->enable(rpt->period_us, rpt->last_cfg))
             {
@@ -2193,6 +2486,7 @@ void IRAM_ATTR BNO08x::hint_handler(void* arg)
                                  // to imu object created by constructor call)
 
     imu->last_hint_ts_us = static_cast<uint32_t>(esp_timer_get_time());
+    imu->awaiting_first_hint = false; // interface selected; PS0/WAKE may now be used as WAKE
 
     // notify any tasks/function calls waiting for HINT assertion
     xEventGroupSetBitsFromISR(imu->sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT, &xHighPriorityTaskWoken);

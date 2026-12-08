@@ -43,6 +43,10 @@ class BNO08x
 
         bool on();
         bool sleep();
+        bool enter_wake_on_motion_sleep(BNO08xWakeSource source = BNO08xWakeSource::STABILITY_DETECTOR,
+                uint32_t settle_timeout_ms = 500UL, uint32_t report_interval_us = 100000UL,
+                uint32_t stable_timeout_ms = STABILITY_DETECTOR_FIRST_REPORT_TIMEOUT_MS);
+        bool wake_from_sleep();
 
         // bool calibration_turntable_start(uint32_t period_us);
         // bool calibration_turntable_end(sh2_CalStatus_t& status);
@@ -95,6 +99,9 @@ class BNO08x
                 BNO08xRptTapDetector tap_detector;
                 BNO08xRptStabilityClassifier stability_classifier;
                 BNO08xRptShakeDetector shake_detector;
+                BNO08xRptSignificantMotion significant_motion;
+                BNO08xRptStabilityDetector stability_detector;
+                BNO08xRptPickupDetector pickup_detector;
 
                 bno08x_reports_t(BNO08xPrivateTypes::bno08x_sync_ctx_t* sync_ctx)
                     : rv_gyro_integrated(SH2_GYRO_INTEGRATED_RV, BNO08xPrivateTypes::EVT_GRP_RPT_GYRO_INTEGRATED_RV_BIT, sync_ctx)
@@ -124,6 +131,12 @@ class BNO08x
                     , stability_classifier(
                               SH2_STABILITY_CLASSIFIER, BNO08xPrivateTypes::EVT_GRP_RPT_STABILITY_CLASSIFIER_BIT, sync_ctx)
                     , shake_detector(SH2_SHAKE_DETECTOR, BNO08xPrivateTypes::EVT_GRP_RPT_SHAKE_DETECTOR_BIT, sync_ctx)
+                    , significant_motion(
+                              SH2_SIGNIFICANT_MOTION, BNO08xPrivateTypes::EVT_GRP_RPT_SIGNIFICANT_MOTION_BIT, sync_ctx)
+                    , stability_detector(
+                              SH2_STABILITY_DETECTOR, BNO08xPrivateTypes::EVT_GRP_RPT_STABILITY_DETECTOR_BIT, sync_ctx)
+                    , pickup_detector(
+                              SH2_PICKUP_DETECTOR, BNO08xPrivateTypes::EVT_GRP_RPT_EXT_PICKUP_DETECTOR_BIT, sync_ctx)
                 {
                 }
         } bno08x_reports_t;
@@ -196,6 +209,8 @@ class BNO08x
         esp_err_t wait_for_reset();
 
         void toggle_reset();
+        void pulse_wake();
+        bool wait_for_stability_entered(uint32_t timeout_ms);
 
         esp_err_t re_enable_reports();
 
@@ -207,6 +222,7 @@ class BNO08x
         QueueHandle_t queue_cb_report_id; ///< Queue to send report ID of most recent report to cb_task()
 
         volatile uint32_t last_hint_ts_us; ///< Microsecond timestamp captured in hint_handler() ISR
+        volatile bool awaiting_first_hint; ///< True from reset until the first HINTN assertion (PS0 must stay HIGH)
         bno08x_config_t imu_config{};                   ///<IMU configuration settings
         spi_bus_config_t bus_config{};                  ///<SPI bus GPIO configuration settings
         spi_device_interface_config_t imu_spi_config{}; ///<SPI slave device settings
@@ -241,6 +257,9 @@ class BNO08x
                 {SH2_STABILITY_CLASSIFIER, &rpt.stability_classifier},
                 {SH2_SHAKE_DETECTOR, &rpt.shake_detector}, 
                 {SH2_TAP_DETECTOR, &rpt.tap_detector},
+                {SH2_SIGNIFICANT_MOTION, &rpt.significant_motion},
+                {SH2_STABILITY_DETECTOR, &rpt.stability_detector},
+                {SH2_PICKUP_DETECTOR, &rpt.pickup_detector},
                 
                 // not implemented, see include/report for existing implementations to add your own
                 {SH2_PRESSURE, nullptr}, // requires auxilary i2c sensor
@@ -250,10 +269,7 @@ class BNO08x
                 {SH2_TEMPERATURE, nullptr},  // requires auxilary i2c sensor
                 {SH2_HEART_RATE_MONITOR, nullptr},  // requires auxilary i2c sensor
                 {SH2_STEP_DETECTOR, nullptr},
-                {SH2_SIGNIFICANT_MOTION, nullptr},
                 {SH2_FLIP_DETECTOR, nullptr},
-                {SH2_PICKUP_DETECTOR, nullptr},
-                {SH2_STABILITY_DETECTOR, nullptr},
                 {SH2_SLEEP_DETECTOR, nullptr},
                 {SH2_TILT_DETECTOR, nullptr},
                 {SH2_POCKET_DETECTOR, nullptr},
@@ -279,6 +295,13 @@ class BNO08x
                 portTICK_PERIOD_MS; ///<How long RST pin is held low during hard reset (min 10ns according to datasheet, but should be longer for stable operation)
 
         static const constexpr uint32_t SCLK_MAX_SPEED = 3000000UL; ///<Max SPI SCLK speed BNO08x is capable of.
+
+        static const constexpr uint32_t WAKE_HOLD_MAX_US =
+                2000UL; ///<Max time PS0/WAKE is held LOW waiting for HINTN (t_wk is 150 us typical, no max given).
+        static const constexpr uint32_t WAKE_POLL_US = 10UL; ///<HINTN poll step while PS0/WAKE is held LOW.
+
+        static const constexpr uint32_t STABILITY_DETECTOR_FIRST_REPORT_TIMEOUT_MS =
+                2000UL; ///<Default wait for the stability detector's first report (default time threshold is 500 ms).
 
         static const constexpr char* TAG = "BNO08x"; ///< Class tag used for serial print statements
 

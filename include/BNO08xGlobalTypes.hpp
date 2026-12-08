@@ -45,6 +45,7 @@ typedef struct bno08x_config_t
         gpio_num_t io_rst;                /// Reset pin (connects to BNO08x RST pin)
         uint32_t sclk_speed;              ///<Desired SPI SCLK speed in Hz (max 3MHz)
         bool install_isr_service; ///<Indicates whether the ISR service for the HINT should be installed at IMU initialization, (if gpio_install_isr_service() is called before initialize() set this to false)
+        gpio_num_t io_wake;       ///<Optional active-LOW PS0/WAKE GPIO pin (GPIO_NUM_NC if PS0 is tied HIGH)
 
         /// @brief Default IMU configuration settings constructor.
         /// To modify default GPIO pins, run "idf.py menuconfig" esp32_BNO08x->GPIO Configuration.
@@ -59,13 +60,15 @@ typedef struct bno08x_config_t
             , io_rst(static_cast<gpio_num_t>(CONFIG_ESP32_BNO08X_GPIO_RST))       // default: 32
             , sclk_speed(static_cast<uint32_t>(CONFIG_ESP32_BNO08X_SCL_SPEED_HZ)) // default: 2MHz
             , install_isr_service(install_isr_service)                            // default: true
+            , io_wake(static_cast<gpio_num_t>(CONFIG_ESP32_BNO08X_GPIO_WAKE))     // default: GPIO_NUM_NC (-1)
 
         {
         }
 
         /// @brief Overloaded IMU configuration settings constructor for custom pin settings
         bno08x_config_t(spi_host_device_t spi_peripheral, gpio_num_t io_mosi, gpio_num_t io_miso, gpio_num_t io_sclk,
-                gpio_num_t io_cs, gpio_num_t io_int, gpio_num_t io_rst, uint32_t sclk_speed, bool install_isr_service = true)
+                gpio_num_t io_cs, gpio_num_t io_int, gpio_num_t io_rst, uint32_t sclk_speed, bool install_isr_service = true,
+                gpio_num_t io_wake = GPIO_NUM_NC)
             : spi_peripheral(spi_peripheral)
             , io_mosi(io_mosi)
             , io_miso(io_miso)
@@ -75,6 +78,7 @@ typedef struct bno08x_config_t
             , io_rst(io_rst)
             , sclk_speed(sclk_speed)
             , install_isr_service(install_isr_service)
+            , io_wake(io_wake)
         {
         }
 } bno08x_config_t;
@@ -98,6 +102,16 @@ constexpr inline BNO08xCalSel operator&(BNO08xCalSel lhs, BNO08xCalSel rhs)
 {
     return static_cast<BNO08xCalSel>(static_cast<uint8_t>(lhs) & static_cast<uint8_t>(rhs));
 }
+
+/// @brief Wake-on-motion sensor source used with BNO08x::enter_wake_on_motion_sleep()
+enum class BNO08xWakeSource : uint8_t
+{
+    STABILITY_DETECTOR, ///< Accel-only stability detector (lowest power ~0.13 mA; reports entering and leaving a stable state)
+    PICKUP_DETECTOR,    ///< Accel-only pickup detector: level-to-not-level and/or stopped-within-tilt-region (both by
+                        ///< default, SH-2 Ref. Manual 4.3.14). Not listed in the BNO085/BNO086 datasheet; check support.
+    SIGNIFICANT_MOTION, ///< One-shot accel+step significant motion detector (Android semantics)
+    SHAKE_DETECTOR      ///< Accel-only shake detector (triggers on brisk shake)
+};
 
 /// @brief Reason for previous IMU reset (returned by get_reset_reason())
 enum class BNO08xResetReason : uint8_t
@@ -1022,6 +1036,69 @@ typedef struct bno08x_stability_classifier_t
         }
 
 } bno08x_stability_classifier_t;
+
+/// @brief Struct to represent significant motion detector data (one-shot, 1 when significant motion detected).
+typedef struct bno08x_significant_motion_t
+{
+        uint16_t motion;
+        BNO08xAccuracy accuracy;
+
+        bno08x_significant_motion_t()
+            : motion(0U)
+            , accuracy(BNO08xAccuracy::UNDEFINED)
+        {
+        }
+
+        // conversion from sh2_SigMotion_t
+        bno08x_significant_motion_t& operator=(const sh2_SigMotion_t& source)
+        {
+            this->motion = source.motion;
+            return *this;
+        }
+
+} bno08x_significant_motion_t;
+
+/// @brief Struct to represent pickup detector data (bit 0: level-to-not-level, bit 1: stopped within region).
+typedef struct bno08x_pickup_detector_t
+{
+        uint16_t pickup;
+        BNO08xAccuracy accuracy;
+
+        bno08x_pickup_detector_t()
+            : pickup(0U)
+            , accuracy(BNO08xAccuracy::UNDEFINED)
+        {
+        }
+
+        // conversion from sh2_PickupDetector_t
+        bno08x_pickup_detector_t& operator=(const sh2_PickupDetector_t& source)
+        {
+            this->pickup = source.pickup;
+            return *this;
+        }
+
+} bno08x_pickup_detector_t;
+
+/// @brief Struct to represent stability detector data (bit 0: stability entered, bit 1: stability exited).
+typedef struct bno08x_stability_detector_t
+{
+        uint16_t stability;
+        BNO08xAccuracy accuracy;
+
+        bno08x_stability_detector_t()
+            : stability(0U)
+            , accuracy(BNO08xAccuracy::UNDEFINED)
+        {
+        }
+
+        // conversion from sh2_StabilityDetector_t
+        bno08x_stability_detector_t& operator=(const sh2_StabilityDetector_t& source)
+        {
+            this->stability = source.stability;
+            return *this;
+        }
+
+} bno08x_stability_detector_t;
 
 /// @brief Struct to represent sample counts, returned from BNO08xRpt::get_sample_counts()
 typedef struct bno08x_sample_counts_t

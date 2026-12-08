@@ -31,7 +31,8 @@ bool BNO08xRpt::rpt_enable(uint32_t time_between_reports, sh2_SensorConfig_t sen
     }
     else
     {
-        xEventGroupSetBits(sync_ctx->evt_grp_rpt_en, rpt_bit); // set the event group bit
+        EventGroupHandle_t en_grp = use_ext_evt_grp ? sync_ctx->evt_grp_rpt_en_ext : sync_ctx->evt_grp_rpt_en;
+        xEventGroupSetBits(en_grp, rpt_bit); // set the event group bit
 
         vTaskDelay(30UL / portTICK_PERIOD_MS); // delay a bit to allow command to execute
         period_us = time_between_reports;      // update the period
@@ -82,8 +83,9 @@ bool BNO08xRpt::disable(sh2_SensorConfig_t sensor_cfg)
     }
     else
     {
+        EventGroupHandle_t en_grp = use_ext_evt_grp ? sync_ctx->evt_grp_rpt_en_ext : sync_ctx->evt_grp_rpt_en;
         // clear the event group bit (this is redundant if called from BNO08x::disable_all_reports())
-        xEventGroupClearBits(sync_ctx->evt_grp_rpt_en, rpt_bit);
+        xEventGroupClearBits(en_grp, rpt_bit);
 
         vTaskDelay(30UL / portTICK_PERIOD_MS); // delay outside data_lock so data_proc_task is not blocked
 
@@ -140,8 +142,11 @@ bool BNO08xRpt::register_cb(std::function<void(void)> cb_fxn)
  */
 bool BNO08xRpt::has_new_data()
 {
+    EventGroupHandle_t avail_grp =
+            use_ext_evt_grp ? sync_ctx->evt_grp_rpt_data_available_ext : sync_ctx->evt_grp_rpt_data_available;
+
     // Atomically read and clear the bit so a report arriving between GetBits and ClearBits cannot be lost
-    return (xEventGroupClearBits(sync_ctx->evt_grp_rpt_data_available, rpt_bit) & rpt_bit) != 0U;
+    return (xEventGroupClearBits(avail_grp, rpt_bit) & rpt_bit) != 0U;
 }
 
 /**
@@ -269,12 +274,25 @@ void BNO08xRpt::unlock_user_data()
 }
 
 /**
+ * @brief Checks whether this report is currently marked as enabled.
+ *
+ * @return True if the report's enable bit is set.
+ */
+bool BNO08xRpt::is_enabled()
+{
+    EventGroupHandle_t en_grp = use_ext_evt_grp ? sync_ctx->evt_grp_rpt_en_ext : sync_ctx->evt_grp_rpt_en;
+    return (xEventGroupGetBits(en_grp) & rpt_bit) != 0U;
+}
+
+/**
  * @brief Signals to BNO08x::data_available() that a new report has arrived.
  *
  * @return void, nothing to return
  */
 void BNO08xRpt::signal_data_available()
 {
-    xEventGroupSetBits(sync_ctx->evt_grp_rpt_data_available, rpt_bit);
+    EventGroupHandle_t avail_grp =
+            use_ext_evt_grp ? sync_ctx->evt_grp_rpt_data_available_ext : sync_ctx->evt_grp_rpt_data_available;
+    xEventGroupSetBits(avail_grp, rpt_bit);
     xEventGroupSetBits(sync_ctx->evt_grp_task, BNO08xPrivateTypes::EVT_GRP_BNO08x_TASK_DATA_AVAILABLE);
 }

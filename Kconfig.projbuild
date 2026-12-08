@@ -45,6 +45,15 @@ menu "esp32_BNO08x"
             help
                 MISO GPIO pin connected to BNO08x SDA pin.
 
+        config ESP32_BNO08X_GPIO_WAKE
+            int "WAKE (PS0) GPIO NUM (-1 if unused)"
+            range -1 50
+            default -1
+            help
+                Optional active-LOW WAKE (PS0) GPIO pin connected to BNO08x PS0/WAKE pin.
+                Set to -1 if PS0 is permanently tied HIGH (disabled).
+                Required in SPI mode to wake a sleeping BNO08x from host side without hard reset.
+
     endmenu # GPIO Config
 
     menu "SPI Configuration"
