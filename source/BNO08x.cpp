@@ -1155,7 +1155,8 @@ bool BNO08x::soft_reset()
             sh2_service();
             unlock_sh2_HAL();
 
-            if (get_reset_reason() == BNO08xResetReason::EXT_RST)
+            BNO08xResetReason rr = get_reset_reason();
+            if ((rr == BNO08xResetReason::INT_RST) || (rr == BNO08xResetReason::EXT_RST))
             {
                 return true;
             }
@@ -1163,7 +1164,7 @@ bool BNO08x::soft_reset()
             {
                 // clang-format off
                 #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
-                ESP_LOGE(TAG, "Soft reset failure, incorrect reset reason returned.");
+                ESP_LOGE(TAG, "Soft reset failure, incorrect reset reason returned: %d.", static_cast<int>(rr));
                 #endif
                 // clang-format on
             }
@@ -1487,7 +1488,8 @@ bool BNO08x::dynamic_calibration_data_clear_ram()
             sh2_service();
             unlock_sh2_HAL();
 
-            if (get_reset_reason() == BNO08xResetReason::EXT_RST)
+            BNO08xResetReason rr = get_reset_reason();
+            if ((rr == BNO08xResetReason::INT_RST) || (rr == BNO08xResetReason::EXT_RST))
             {
                 return true;
             }
@@ -1495,7 +1497,7 @@ bool BNO08x::dynamic_calibration_data_clear_ram()
             {
                 // clang-format off
                 #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS
-                ESP_LOGE(TAG, "dynamic_calibration_clear_data_ram(): Clear dynamic calibration failure, incorrect reset reason returned.");
+                ESP_LOGE(TAG, "dynamic_calibration_clear_data_ram(): Clear dynamic calibration failure, incorrect reset reason returned: %d.", static_cast<int>(rr));
                 #endif
                 // clang-format on
             }
