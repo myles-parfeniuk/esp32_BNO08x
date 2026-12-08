@@ -286,8 +286,13 @@ void BNO08x::cb_task()
         if (!(evt_grp_bno08x_task_bits & EVT_GRP_BNO08x_TASKS_RUNNING))
             break;
 
+        // Snapshot callback list under data_lock so register_cb() cannot race while invoking user callbacks
+        lock_user_data();
+        bno08x_cb_list_t cb_snapshot = sync_ctx.cb_list;
+        unlock_user_data();
+
         // execute callbacks
-        for (auto& cb_entry : sync_ctx.cb_list)
+        for (auto& cb_entry : cb_snapshot)
         {
             BNO08xCbGeneric* cb_ptr = nullptr;
 
@@ -377,7 +382,11 @@ void BNO08x::handle_sensor_report(sh2_SensorValue_t* sensor_val)
         // update respective report with new data
         rpt->update_data(sensor_val);
 
-        if (sync_ctx.cb_list.size() != 0)
+        lock_user_data();
+        bool has_cbs = !sync_ctx.cb_list.empty();
+        unlock_user_data();
+
+        if (has_cbs)
             if (xQueueSend(queue_cb_report_id, &rpt_ID, 0) != pdTRUE)
             {
                 // clang-format off
@@ -1972,13 +1981,17 @@ bool BNO08x::data_available()
  */
 bool BNO08x::register_cb(std::function<void(void)> cb_fxn)
 {
+    bool added = false;
 
+    lock_user_data();
     if (sync_ctx.cb_list.size() < CONFIG_ESP32_BNO08X_CB_MAX)
     {
         sync_ctx.cb_list.push_back(BNO08xCbParamVoid(cb_fxn, 0U));
-        return true;
+        added = true;
     }
-    return false;
+    unlock_user_data();
+
+    return added;
 }
 
 /**
@@ -1988,16 +2001,21 @@ bool BNO08x::register_cb(std::function<void(void)> cb_fxn)
  * @param cb_fxn Pointer to the call-back function should be of void return type with single input
  * param of uint8_t for most recent report ID.
  *
- * @return void, nothing to return
+ * @return True if callback was registered.
  */
 bool BNO08x::register_cb(std::function<void(uint8_t report_ID)> cb_fxn)
 {
+    bool added = false;
+
+    lock_user_data();
     if (sync_ctx.cb_list.size() < CONFIG_ESP32_BNO08X_CB_MAX)
     {
         sync_ctx.cb_list.push_back(BNO08xCbParamRptID(cb_fxn, 0U));
-        return true;
+        added = true;
     }
-    return false;
+    unlock_user_data();
+
+    return added;
 }
 
 /**

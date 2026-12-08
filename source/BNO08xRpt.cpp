@@ -113,16 +113,21 @@ bool BNO08xRpt::disable(sh2_SensorConfig_t sensor_cfg)
  *
  * @param cb_fxn Pointer to the call-back function should be of void return type void input param.
  *
- * @return void, nothing to return
+ * @return True if callback was registered.
  */
 bool BNO08xRpt::register_cb(std::function<void(void)> cb_fxn)
 {
+    bool added = false;
+
+    lock_user_data();
     if (sync_ctx->cb_list.size() < CONFIG_ESP32_BNO08X_CB_MAX)
     {
         sync_ctx->cb_list.push_back(BNO08xCbParamVoid(cb_fxn, ID));
-        return true;
+        added = true;
     }
-    return false;
+    unlock_user_data();
+
+    return added;
 }
 
 /**
