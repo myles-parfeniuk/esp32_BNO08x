@@ -105,10 +105,12 @@ int BNO08xSH2HAL::spi_write(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len)
     gpio_set_level(imu->imu_config.io_cs, 0);                         // assert chip select
 
     // send data packet
-    if(spi_device_polling_transmit(imu->spi_hdl, &imu->spi_transaction) != ESP_OK)
-        return 0;
+    esp_err_t tx_err = spi_device_polling_transmit(imu->spi_hdl, &imu->spi_transaction);
 
-    gpio_set_level(imu->imu_config.io_cs, 1);                         // de-assert chip select
+    gpio_set_level(imu->imu_config.io_cs, 1);                         // always de-assert chip select
+
+    if (tx_err != ESP_OK)
+        return 0;
 
     return len;
 }
