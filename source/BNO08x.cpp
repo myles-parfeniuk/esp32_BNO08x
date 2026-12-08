@@ -209,11 +209,27 @@ void BNO08x::sh2_HAL_service_task()
             }
         }
 
+        // drain any buffered reports/events while HINTN stays low, exiting immediately if shutdown requested
         if (evt_grp_bno08x_task_bits & EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT)
         {
-            lock_sh2_HAL();
-            sh2_service();
-            unlock_sh2_HAL();
+            xEventGroupClearBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
+
+            // Drain all pending packets while HINT remains asserted (prevents missed falling edges)
+            do
+            {
+                lock_sh2_HAL();
+                sh2_service();
+                unlock_sh2_HAL();
+            } while ((xEventGroupGetBits(sync_ctx.evt_grp_task) & EVT_GRP_BNO08x_TASKS_RUNNING) &&
+                     (gpio_get_level(imu_config.io_int) == 0));
+        }
+
+        if (!(xEventGroupGetBits(sync_ctx.evt_grp_task) & EVT_GRP_BNO08x_TASKS_RUNNING))
+            break;
+
+        if (gpio_get_level(imu_config.io_int) == 0)
+        {
+            xEventGroupSetBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
         }
 
         evt_grp_bno08x_task_bits = xEventGroupWaitBits(sync_ctx.evt_grp_task,
@@ -1807,6 +1823,8 @@ sh2_ProductIds_t BNO08x::get_product_IDs()
 /**
  * @brief Waits for HINT pin assertion or HOST_INT_TIMEOUT_DEFAULT_MS to elapse.
  *
+ * Also checks the live GPIO level first so a back-to-back assertion that held HINTN LOW
+ * without a new falling edge cannot deadlock until timeout.
  *
  * @return ESP_OK if HINT was asserted.
  */
@@ -1814,10 +1832,16 @@ esp_err_t BNO08x::wait_for_hint()
 {
     EventBits_t spi_evt_bits;
 
+    if (gpio_get_level(imu_config.io_int) == 0)
+    {
+        xEventGroupClearBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
+        return ESP_OK;
+    }
+
     spi_evt_bits = xEventGroupWaitBits(
             sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT, pdTRUE, pdFALSE, HOST_INT_TIMEOUT_DEFAULT_MS);
 
-    if (spi_evt_bits & EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT)
+    if ((spi_evt_bits & EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT) || (gpio_get_level(imu_config.io_int) == 0))
         return ESP_OK;
     else
         return ESP_ERR_TIMEOUT;
