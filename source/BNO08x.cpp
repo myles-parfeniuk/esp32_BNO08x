@@ -1200,9 +1200,18 @@ bool BNO08x::disable_all_reports()
 
     xEventGroupClearBits(sync_ctx.evt_grp_rpt_en, EVT_GRP_RPT_ALL);
 
-    while (sync_ctx.en_report_ids.size() != 0 && (attempts < TOTAL_RPT_COUNT))
+    while (attempts < TOTAL_RPT_COUNT)
     {
-        uint8_t rpt_ID = sync_ctx.en_report_ids.back();
+        uint8_t rpt_ID = 0U;
+        lock_user_data();
+        if (sync_ctx.en_report_ids.empty())
+        {
+            unlock_user_data();
+            return true;
+        }
+        rpt_ID = sync_ctx.en_report_ids.back();
+        unlock_user_data();
+
         auto it = usr_reports.find(rpt_ID);
         BNO08xRpt* rpt = (it != usr_reports.end()) ? it->second : nullptr;
         if (rpt == nullptr)
@@ -1228,10 +1237,7 @@ bool BNO08x::disable_all_reports()
         attempts++;
     }
 
-    if (attempts < TOTAL_RPT_COUNT)
-        return true;
-    else
-        return false;
+    return false;
 }
 
 /**
@@ -1909,8 +1915,11 @@ void BNO08x::toggle_reset()
 esp_err_t BNO08x::re_enable_reports()
 {
     EventBits_t report_en_bits = xEventGroupGetBits(sync_ctx.evt_grp_rpt_en);
+    lock_user_data();
+    etl::vector<uint8_t, TOTAL_RPT_COUNT> ids_snapshot = sync_ctx.en_report_ids;
+    unlock_user_data();
 
-    for (const auto& rpt_ID : sync_ctx.en_report_ids)
+    for (const auto& rpt_ID : ids_snapshot)
     {
         auto it = usr_reports.find(rpt_ID);
         BNO08xRpt* rpt = (it != usr_reports.end()) ? it->second : nullptr;
