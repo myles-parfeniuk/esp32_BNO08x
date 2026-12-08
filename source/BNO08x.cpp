@@ -145,15 +145,17 @@ void BNO08x::data_proc_task()
 
     do
     {
+        queue_rx_success = xQueueReceive(queue_rx_sensor_event, &sensor_evt, portMAX_DELAY);
+        evt_grp_bno08x_task_bits = xEventGroupGetBits(sync_ctx.evt_grp_task);
+
+        if (!(evt_grp_bno08x_task_bits & EVT_GRP_BNO08x_TASKS_RUNNING))
+            break;
 
         if (queue_rx_success == pdTRUE)
         {
             if (sh2_decodeSensorEvent(&sensor_val, &sensor_evt) != SH2_ERR)
                 handle_sensor_report(&sensor_val);
         }
-
-        queue_rx_success = xQueueReceive(queue_rx_sensor_event, &sensor_evt, portMAX_DELAY);
-        evt_grp_bno08x_task_bits = xEventGroupGetBits(sync_ctx.evt_grp_task);
 
     } while (evt_grp_bno08x_task_bits & EVT_GRP_BNO08x_TASKS_RUNNING);
 
@@ -275,8 +277,15 @@ void BNO08x::cb_task()
     EventBits_t evt_grp_bno08x_task_bits = 0U;
     uint8_t rpt_ID = 0;
 
-    do
+    for (;;)
     {
+        if (xQueueReceive(queue_cb_report_id, &rpt_ID, portMAX_DELAY) != pdTRUE)
+            continue;
+
+        evt_grp_bno08x_task_bits = xEventGroupGetBits(sync_ctx.evt_grp_task);
+        if (!(evt_grp_bno08x_task_bits & EVT_GRP_BNO08x_TASKS_RUNNING))
+            break;
+
         // execute callbacks
         for (auto& cb_entry : sync_ctx.cb_list)
         {
@@ -291,12 +300,7 @@ void BNO08x::cb_task()
             if (cb_ptr != nullptr)
                 handle_cb(rpt_ID, cb_ptr);
         }
-
-        xQueueReceive(queue_cb_report_id, &rpt_ID, portMAX_DELAY);
-
-        evt_grp_bno08x_task_bits = xEventGroupGetBits(sync_ctx.evt_grp_task);
-
-    } while (evt_grp_bno08x_task_bits & EVT_GRP_BNO08x_TASKS_RUNNING);
+    }
 
     xSemaphoreGive(sem_kill_tasks); // signal to deconstructor deletion is completed
     init_status.cb_task = false;
@@ -1030,7 +1034,10 @@ esp_err_t BNO08x::deinit_tasks()
             xQueueSend(queue_cb_report_id, &empty_ID, 0);
 
         if (init_status.data_proc_task)
+        {
+            memset(&empty_event, 0, sizeof(empty_event));
             xQueueSend(queue_rx_sensor_event, &empty_event, 0);
+        }
 
         if (init_status.sh2_HAL_service_task)
             xEventGroupSetBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT | EVT_GRP_BNO08x_TASK_RESET_OCCURRED);
