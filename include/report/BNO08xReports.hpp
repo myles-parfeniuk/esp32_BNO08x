@@ -21,3 +21,6 @@
 #include "BNO08xRptStabilityClassifier.hpp"
 #include "BNO08xRptShakeDetector.hpp"
 #include "BNO08xRptTapDetector.hpp"
+#include "BNO08xRptSignificantMotion.hpp"
+#include "BNO08xRptStabilityDetector.hpp"
+#include "BNO08xRptPickupDetector.hpp"

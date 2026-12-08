@@ -818,7 +818,7 @@ static int setSensorConfigStart(sh2_t *pSh2)
     SetFeatureReport_t req;
     uint8_t flags = 0;
     int rc;
-    sh2_SensorConfig_t *pConfig = pSh2->opData.getSensorConfig.pConfig;
+    const sh2_SensorConfig_t *pConfig = pSh2->opData.setSensorConfig.pConfig;
     
     if (pConfig->changeSensitivityEnabled)  flags |= FEAT_CHANGE_SENSITIVITY_ENABLED;
     if (pConfig->changeSensitivityRelative) flags |= FEAT_CHANGE_SENSITIVITY_RELATIVE;
@@ -1138,7 +1138,7 @@ static int setFrsStart(sh2_t *pSh2)
     req.reportId = SENSORHUB_FRS_WRITE_REQ;
     req.reserved = 0;
     req.length = pSh2->opData.setFrs.words;
-    req.frsType = pSh2->opData.getFrs.frsType;
+    req.frsType = pSh2->opData.setFrs.frsType;
 
     rc = sendCtrl(pSh2, (uint8_t *)&req, sizeof(req));
 

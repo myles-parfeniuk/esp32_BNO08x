@@ -58,9 +58,11 @@ namespace BNO08xPrivateTypes
             SemaphoreHandle_t sh2_HAL_lock; ///<Mutex to prevent sh2 HAL lib functions from being accessed at same time.
             SemaphoreHandle_t
                     data_lock; ///<Mutex to prevent user from reading data while data_proc_task() updates it, and vice versa.
-            EventGroupHandle_t evt_grp_rpt_en; ///<Event group for indicating which reports are currently enabled.
+            EventGroupHandle_t evt_grp_rpt_en; ///<Event group for indicating which reports are currently enabled (bits 0..23).
             EventGroupHandle_t
-                    evt_grp_rpt_data_available; ///< Event group for indicating to BNO08xRpt::has_new_data() that a module received a new report.
+                    evt_grp_rpt_data_available; ///< Event group for indicating to BNO08xRpt::has_new_data() that a module received a new report (bits 0..23).
+            EventGroupHandle_t evt_grp_rpt_en_ext; ///<Extended event group for additional reports beyond 24-bit FreeRTOS limit.
+            EventGroupHandle_t evt_grp_rpt_data_available_ext; ///<Extended data-available event group for additional reports.
             EventGroupHandle_t evt_grp_task; ///<Event group for indicating various BNO08x related events between tasks.
             etl::vector<uint8_t, TOTAL_RPT_COUNT> en_report_ids; ///< Vector to contain IDs of currently enabled reports
             bno08x_cb_list_t cb_list;                            ///< Vector to contain registered callbacks.
@@ -70,12 +72,14 @@ namespace BNO08xPrivateTypes
                 , data_lock(xSemaphoreCreateMutex())
                 , evt_grp_rpt_en(xEventGroupCreate())
                 , evt_grp_rpt_data_available(xEventGroupCreate())
+                , evt_grp_rpt_en_ext(xEventGroupCreate())
+                , evt_grp_rpt_data_available_ext(xEventGroupCreate())
                 , evt_grp_task(xEventGroupCreate())
             {
             }
     } bno08x_sync_ctx_t;
 
-    /// @brief Bits for evt_grp_rpt_en & evt_grp_rpt_data_available
+    /// @brief Bits for evt_grp_rpt_en & evt_grp_rpt_data_available (FreeRTOS allows 24 user bits: 0..23)
     enum bno08x_rpt_bit_t : EventBits_t
     {
         EVT_GRP_RPT_RV_BIT = (1UL << 0U),                 ///< When set, rotation vector reports are active.
@@ -100,6 +104,8 @@ namespace BNO08xPrivateTypes
         EVT_GRP_RPT_RAW_GYRO_BIT = (1UL << 19U),             ///< When set, raw gyro reports are active.
         EVT_GRP_RPT_RAW_MAGNETOMETER_BIT = (1UL << 20U),     ///< When set, raw magnetometer reports are active.
         EVT_GRP_RPT_CIRCLE_DETECTOR_BIT = (1UL << 21U),      ///< When set, circle detector reports are active.
+        EVT_GRP_RPT_SIGNIFICANT_MOTION_BIT = (1UL << 22U),   ///< When set, significant motion detector reports are active.
+        EVT_GRP_RPT_STABILITY_DETECTOR_BIT = (1UL << 23U),   ///< When set, stability detector reports are active.
 
         EVT_GRP_RPT_ALL = EVT_GRP_RPT_RV_BIT | EVT_GRP_RPT_RV_GAME_BIT | EVT_GRP_RPT_RV_ARVR_S_BIT |
                           EVT_GRP_RPT_RV_ARVR_S_GAME_BIT | EVT_GRP_RPT_LINEAR_ACCELEROMETER_BIT | EVT_GRP_RPT_GRAVITY_BIT |
@@ -108,7 +114,16 @@ namespace BNO08xPrivateTypes
                           EVT_GRP_RPT_ACTIVITY_CLASSIFIER_BIT | EVT_GRP_RPT_RAW_ACCELEROMETER_BIT | EVT_GRP_RPT_RAW_GYRO_BIT |
                           EVT_GRP_RPT_RAW_MAGNETOMETER_BIT | EVT_GRP_RPT_UNCAL_MAGNETOMETER_BIT | EVT_GRP_RPT_SHAKE_DETECTOR_BIT |
                           EVT_GRP_RPT_ACCELEROMETER_BIT | EVT_GRP_RPT_GEOMAG_RV_BIT | EVT_GRP_RPT_GYRO_INTEGRATED_RV_BIT |
-                          EVT_GRP_RPT_CIRCLE_DETECTOR_BIT
+                          EVT_GRP_RPT_CIRCLE_DETECTOR_BIT | EVT_GRP_RPT_SIGNIFICANT_MOTION_BIT |
+                          EVT_GRP_RPT_STABILITY_DETECTOR_BIT
+    };
+
+    /// @brief Bits for evt_grp_rpt_en_ext & evt_grp_rpt_data_available_ext
+    enum bno08x_rpt_ext_bit_t : EventBits_t
+    {
+        EVT_GRP_RPT_EXT_PICKUP_DETECTOR_BIT = (1UL << 0U), ///< When set, pickup detector reports are active.
+
+        EVT_GRP_RPT_EXT_ALL = EVT_GRP_RPT_EXT_PICKUP_DETECTOR_BIT
     };
 
     /// @brief Bits for evt_grp_bno08x_task
