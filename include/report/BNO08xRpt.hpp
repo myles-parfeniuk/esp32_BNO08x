@@ -36,9 +36,10 @@ class BNO08xRpt
                 uint32_t time_between_reports, sh2_SensorConfig_t sensor_cfg = BNO08xPrivateTypes::default_sensor_cfg) = 0;
 
     protected:
-        uint8_t ID;          ///< Report ID, ex. SH2_ACCELERATION.
-        EventBits_t rpt_bit; ///< Respective enable and data bit for report in evt_grp_rpt_en and evt_grp_rpt_data
-        uint32_t period_us;  ///< The period/interval of the report in microseconds.
+        uint8_t ID;                  ///< Report ID, ex. SH2_ACCELERATION.
+        EventBits_t rpt_bit;         ///< Respective enable and data bit for report in evt_grp_rpt_en and evt_grp_rpt_data
+        uint32_t period_us;          ///< The period/interval of the report in microseconds.
+        sh2_SensorConfig_t last_cfg; ///< Last sensor configuration applied via rpt_enable(), preserved across IMU resets.
         BNO08xPrivateTypes::bno08x_sync_ctx_t* sync_ctx;
 
         bool rpt_enable(uint32_t time_between_reports, sh2_SensorConfig_t sensor_cfg = BNO08xPrivateTypes::default_sensor_cfg);
@@ -60,6 +61,7 @@ class BNO08xRpt
             : ID(ID)
             , rpt_bit(rpt_bit)
             , period_us(0UL)
+            , last_cfg(BNO08xPrivateTypes::default_sensor_cfg)
             , sync_ctx(sync_ctx)
 
         {

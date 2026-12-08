@@ -1935,7 +1935,7 @@ esp_err_t BNO08x::re_enable_reports()
 
         if (rpt->rpt_bit & report_en_bits)
         {
-            if (!rpt->enable(rpt->period_us))
+            if (!rpt->enable(rpt->period_us, rpt->last_cfg))
             {
                 // clang-format off
                 #ifdef CONFIG_ESP32_BNO08x_LOG_STATEMENTS

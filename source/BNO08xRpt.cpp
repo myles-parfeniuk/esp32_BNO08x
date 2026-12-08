@@ -35,6 +35,7 @@ bool BNO08xRpt::rpt_enable(uint32_t time_between_reports, sh2_SensorConfig_t sen
 
         vTaskDelay(30UL / portTICK_PERIOD_MS); // delay a bit to allow command to execute
         period_us = time_between_reports;      // update the period
+        last_cfg = sensor_cfg;                 // remember full sensor_cfg for reset recovery
 
         lock_user_data();
         for (int i = 0; i < sync_ctx->en_report_ids.size(); i++)
@@ -98,6 +99,7 @@ bool BNO08xRpt::disable(sh2_SensorConfig_t sensor_cfg)
 
         vTaskDelay(30UL / portTICK_PERIOD_MS); // delay a bit to allow command to execute
         period_us = 0UL;                       // update the period
+        last_cfg = BNO08xPrivateTypes::default_sensor_cfg;
 
         if (idx != -1)
             sync_ctx->en_report_ids.erase(sync_ctx->en_report_ids.begin() + idx);
