@@ -575,7 +575,7 @@ esp_err_t BNO08x::init_gpio_outputs()
     }
     else
     {
-        init_status.gpio_outputs = true; // set gpio_inputs to initialized such that deconstructor
+        init_status.gpio_outputs = true; // set gpio_outputs to initialized such that deconstructor
                                          // knows to clean them up
     }
 

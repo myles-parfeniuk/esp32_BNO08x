@@ -61,10 +61,9 @@ bool BNO08xRpt::rpt_enable(uint32_t time_between_reports, sh2_SensorConfig_t sen
  * @brief Disables a sensor report by setting its period to 0us such that the BNO08x stops sending
  * it.
  *
- * @param sensor_ID The ID of the sensor for the respective report to be disabled.
  * @param sensor_cfg Sensor special configuration.
  *
- * @return ESP_OK if report was successfully disabled.
+ * @return True if report was successfully disabled.
  */
 bool BNO08xRpt::disable(sh2_SensorConfig_t sensor_cfg)
 {
