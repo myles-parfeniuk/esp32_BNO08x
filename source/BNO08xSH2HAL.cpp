@@ -66,7 +66,7 @@ int BNO08xSH2HAL::spi_read(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len, uint
 
     packet_sz = spi_read_sh2_packet_header(pBuffer);
 
-    if ((packet_sz > len) || (packet_sz == 0))
+    if ((packet_sz > len) || (packet_sz < 4U))
     {
         gpio_set_level(imu->imu_config.io_cs, 1);
         return 0;
@@ -216,16 +216,22 @@ uint16_t BNO08xSH2HAL::spi_read_sh2_packet_header(uint8_t* pBuffer)
 /**
  * @brief SPI rx packet body (invoked from SPI rx callback.)
  *
- * @param pBuffer Buffer to store received packet body.
+ * @param pBuffer Buffer to store received packet body (header occupies bytes 0..3).
+ * @param packet_sz Total SHTP packet size including the 4-byte header.
  *
- * @return Packet size, 0 on failure.
+ * @return Total packet size (including 4-byte header), 0 on failure.
  */
 int BNO08xSH2HAL::spi_read_sh2_packet_body(uint8_t* pBuffer, uint16_t packet_sz)
 {
+    if (packet_sz <= 4U)
+        return packet_sz;
+
+    uint16_t body_sz = packet_sz - 4U;
+
     imu->spi_transaction.rx_buffer = pBuffer + 4;
     imu->spi_transaction.tx_buffer = NULL;
-    imu->spi_transaction.length = packet_sz * 8;
-    imu->spi_transaction.rxlength = packet_sz * 8;
+    imu->spi_transaction.length = body_sz * 8;
+    imu->spi_transaction.rxlength = body_sz * 8;
     imu->spi_transaction.flags = 0;
 
     if (spi_device_polling_transmit(imu->spi_hdl, &imu->spi_transaction) != ESP_OK)
