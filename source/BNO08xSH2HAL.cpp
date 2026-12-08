@@ -49,7 +49,7 @@ void BNO08xSH2HAL::spi_close(sh2_Hal_t* self)
  * @param self sh2 HAL lib object being used with BNO08x driver instance.
  * @param pBuffer Buffer to store received packet.
  * @param len Length of bytes to read.
- * @param t_us Time in microseconds (unused, forced sh2 HAL lib required function type)
+ * @param t_us Pointer to receive packet timestamp in microseconds.
  *
  * @return Size of received packet in bytes, 0 on failure.
  */
@@ -60,6 +60,12 @@ int BNO08xSH2HAL::spi_read(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len, uint
     // hint never asserted, fail transaction
     if (!spi_wait_for_int())
         return 0;
+
+    if (t_us != nullptr)
+    {
+        uint32_t ts = imu->last_hint_ts_us;
+        *t_us = (ts != 0U) ? ts : get_time_us(self);
+    }
 
     // assert chip select
     gpio_set_level(imu->imu_config.io_cs, 0);

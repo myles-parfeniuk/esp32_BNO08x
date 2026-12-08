@@ -25,6 +25,7 @@ BNO08x::BNO08x(bno08x_config_t imu_config)
     , sem_kill_tasks(NULL)
     , queue_rx_sensor_event(xQueueCreate(10, sizeof(sh2_SensorEvent_t)))
     , queue_cb_report_id(xQueueCreate(CONFIG_ESP32_BNO08X_CB_QUEUE_SZ, sizeof(uint8_t)))
+    , last_hint_ts_us(0UL)
     , imu_config(imu_config)
 {
 }
@@ -2100,6 +2101,8 @@ void IRAM_ATTR BNO08x::hint_handler(void* arg)
     BaseType_t xHighPriorityTaskWoken = pdFALSE;
     BNO08x* imu = (BNO08x*) arg; // cast argument received by gpio_isr_handler_add ("this" pointer
                                  // to imu object created by constructor call)
+
+    imu->last_hint_ts_us = static_cast<uint32_t>(esp_timer_get_time());
 
     // notify any tasks/function calls waiting for HINT assertion
     xEventGroupSetBitsFromISR(imu->sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT, &xHighPriorityTaskWoken);

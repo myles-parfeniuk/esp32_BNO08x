@@ -206,6 +206,7 @@ class BNO08x
 
         QueueHandle_t queue_cb_report_id; ///< Queue to send report ID of most recent report to cb_task()
 
+        volatile uint32_t last_hint_ts_us; ///< Microsecond timestamp captured in hint_handler() ISR
         bno08x_config_t imu_config{};                   ///<IMU configuration settings
         spi_bus_config_t bus_config{};                  ///<SPI bus GPIO configuration settings
         spi_device_interface_config_t imu_spi_config{}; ///<SPI slave device settings
