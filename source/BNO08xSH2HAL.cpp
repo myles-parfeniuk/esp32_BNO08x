@@ -120,16 +120,11 @@ int BNO08xSH2HAL::spi_write(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len)
  *
  * @param self sh2 HAL lib object being used with BNO08x driver instance.
  *
- * @return Time in microseconds.
+ * @return Time in microseconds (wrapping naturally at 32-bit boundary).
  */
 uint32_t BNO08xSH2HAL::get_time_us(sh2_Hal_t* self)
 {
-    uint64_t time_us = esp_timer_get_time();
-
-    if (time_us > UINT32_MAX)
-        time_us -= UINT32_MAX;
-
-    return static_cast<uint32_t>(time_us & 0xFFFFFFFFU);
+    return static_cast<uint32_t>(esp_timer_get_time());
 }
 
 /**
