@@ -964,6 +964,7 @@ esp_err_t BNO08x::deinit_hint_isr()
         {
             gpio_uninstall_isr_service();
         }
+        init_status.isr_service = false;
     }
 
     return ret;
