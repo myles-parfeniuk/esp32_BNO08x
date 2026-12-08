@@ -6,7 +6,12 @@
 #include "BNO08xSH2HAL.hpp"
 #include "BNO08x.hpp"
 
+#include <cstring>
+
 BNO08x* BNO08xSH2HAL::imu;
+alignas(4) uint8_t BNO08xSH2HAL::rx_stash[SH2_HAL_MAX_TRANSFER_IN];
+volatile uint16_t BNO08xSH2HAL::rx_stash_len = 0U;
+uint32_t BNO08xSH2HAL::rx_stash_t_us = 0UL;
 
 /**
  * @brief Sets the BNO08x driver object to be used with sh2 HAL lib callbacks.
@@ -57,6 +62,22 @@ int BNO08xSH2HAL::spi_read(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len, uint
 {
     uint16_t packet_sz = 0;
 
+    // deliver a packet received during the last write first (see spi_write())
+    if (rx_stash_len != 0U)
+    {
+        packet_sz = rx_stash_len;
+        if (packet_sz > len)
+        {
+            rx_stash_len = 0U;
+            return 0;
+        }
+        memcpy(pBuffer, rx_stash, packet_sz);
+        if (t_us != nullptr)
+            *t_us = rx_stash_t_us;
+        rx_stash_len = 0U;
+        return packet_sz;
+    }
+
     // hint never asserted, fail transaction
     if (!spi_wait_for_int())
         return 0;
@@ -92,14 +113,27 @@ int BNO08xSH2HAL::spi_read(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len, uint
  * If HINTN is currently idle HIGH and PS0/WAKE (imu_config.io_wake) is configured,
  * pulses PS0/WAKE active-LOW to wake a sleeping/idle BNO08x so it asserts HINTN.
  *
+ * SPI is full duplex and SHTP uses it: if the BNO08x has a packet waiting, it clocks that packet
+ * out while the host sends. The transfer is extended to the longer of the two packets and the
+ * received packet is held for the next spi_read(), so neither side's packet is lost (a lost
+ * command response would stall the waiting sh2 command and end in a hardware reset).
+ *
  * @param self sh2 HAL lib object being used with BNO08x driver instance.
  * @param pBuffer Buffer containing data to write.
  * @param len Length in bytes to write.
  *
- * @return Size of sent data (len param), 0 on failure.
+ * @return Size of sent data (len param), 0 if nothing was sent (sh2 HAL lib then services reads
+ * and retries).
  */
 int BNO08xSH2HAL::spi_write(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len)
 {
+    // a packet from the last write has not been read yet: let the sh2 HAL lib read it first
+    if (rx_stash_len != 0U)
+        return 0;
+
+    if ((len < 4U) || (len > SH2_HAL_MAX_TRANSFER_IN))
+        return -1;
+
     // If BNO08x is idle/asleep (HINTN HIGH) and PS0/WAKE is wired, assert wake before waiting for HINTN
     if ((imu->imu_config.io_wake != GPIO_NUM_NC) && (gpio_get_level(imu->imu_config.io_int) != 0))
     {
@@ -110,24 +144,71 @@ int BNO08xSH2HAL::spi_write(sh2_Hal_t* self, uint8_t* pBuffer, unsigned len)
     if (!spi_wait_for_int())
         return 0;
 
-    // setup transaction to send packet
+    const uint32_t t_us = get_time_us(self);
+    esp_err_t tx_err = ESP_OK;
+    uint16_t rx_sz = 0U;
+
+    gpio_set_level(imu->imu_config.io_cs, 0); // assert chip select
+
+    // send our packet while receiving whatever the BNO08x sends
     imu->spi_transaction.length = len * 8;
-    imu->spi_transaction.rxlength = 0;
+    imu->spi_transaction.rxlength = len * 8;
     imu->spi_transaction.tx_buffer = pBuffer;
-    imu->spi_transaction.rx_buffer = NULL;
+    imu->spi_transaction.rx_buffer = rx_stash;
     imu->spi_transaction.flags = 0;
+    tx_err = spi_device_polling_transmit(imu->spi_hdl, &imu->spi_transaction);
 
-    gpio_set_level(imu->imu_config.io_cs, 0);                         // assert chip select
+    if (tx_err == ESP_OK)
+    {
+        rx_sz = PARSE_PACKET_LENGTH(rx_stash) & ~0x8000U; // clear continuation bit
 
-    // send data packet
-    esp_err_t tx_err = spi_device_polling_transmit(imu->spi_hdl, &imu->spi_transaction);
+        // the BNO08x's packet is longer than ours: clock out the rest of it
+        if ((rx_sz > len) && (rx_sz <= SH2_HAL_MAX_TRANSFER_IN))
+        {
+            imu->spi_transaction.length = (rx_sz - len) * 8;
+            imu->spi_transaction.rxlength = (rx_sz - len) * 8;
+            imu->spi_transaction.tx_buffer = NULL;
+            imu->spi_transaction.rx_buffer = rx_stash + len;
+            imu->spi_transaction.flags = 0;
+            if (spi_device_polling_transmit(imu->spi_hdl, &imu->spi_transaction) != ESP_OK)
+                rx_sz = 0U;
+        }
+    }
 
-    gpio_set_level(imu->imu_config.io_cs, 1);                         // always de-assert chip select
+    gpio_set_level(imu->imu_config.io_cs, 1); // always de-assert chip select
 
     if (tx_err != ESP_OK)
         return 0;
 
+    if ((rx_sz >= 4U) && (rx_sz <= SH2_HAL_MAX_TRANSFER_IN))
+    {
+        rx_stash_t_us = t_us;
+        rx_stash_len = rx_sz;
+        // wake sh2_HAL_service_task() in case no sh2 command is waiting to read it
+        xEventGroupSetBits(imu->sync_ctx.evt_grp_task, BNO08xPrivateTypes::EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
+    }
+
     return len;
+}
+
+/**
+ * @brief Whether a packet received during a write is waiting for spi_read().
+ *
+ * @return True if a packet is waiting.
+ */
+bool BNO08xSH2HAL::rx_pending()
+{
+    return rx_stash_len != 0U;
+}
+
+/**
+ * @brief Drops a packet received during a write that has not been read yet (on BNO08x reset).
+ *
+ * @return void, nothing to return
+ */
+void BNO08xSH2HAL::rx_discard()
+{
+    rx_stash_len = 0U;
 }
 
 /**

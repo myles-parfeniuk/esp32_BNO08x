@@ -220,20 +220,29 @@ void BNO08x::sh2_HAL_service_task()
         {
             xEventGroupClearBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
 
-            // Drain all pending packets while HINT remains asserted (prevents missed falling edges)
-            do
+            // Drain all pending packets while HINT remains asserted (prevents missed falling edges),
+            // plus any packet received during a write (see BNO08xSH2HAL::spi_write()).
+            // HINT is checked under the sh2 HAL lock: an sh2 command holding the lock while it waits
+            // for its response reads the packet that woke this task, and sh2_service() with HINT HIGH
+            // would block in spi_read() until the next HINT. With no reports enabled that never
+            // comes, so it times out and hard-resets the BNO08x.
+            while (xEventGroupGetBits(sync_ctx.evt_grp_task) & EVT_GRP_BNO08x_TASKS_RUNNING)
             {
                 lock_sh2_HAL();
-                sh2_service();
+                const bool pending = (gpio_get_level(imu_config.io_int) == 0) || BNO08xSH2HAL::rx_pending();
+                if (pending)
+                    sh2_service();
                 unlock_sh2_HAL();
-            } while ((xEventGroupGetBits(sync_ctx.evt_grp_task) & EVT_GRP_BNO08x_TASKS_RUNNING) &&
-                     (gpio_get_level(imu_config.io_int) == 0));
+
+                if (!pending)
+                    break;
+            }
         }
 
         if (!(xEventGroupGetBits(sync_ctx.evt_grp_task) & EVT_GRP_BNO08x_TASKS_RUNNING))
             break;
 
-        if (gpio_get_level(imu_config.io_int) == 0)
+        if ((gpio_get_level(imu_config.io_int) == 0) || BNO08xSH2HAL::rx_pending())
         {
             xEventGroupSetBits(sync_ctx.evt_grp_task, EVT_GRP_BNO08x_TASK_HINT_ASSRT_BIT);
         }
@@ -2220,6 +2229,7 @@ void BNO08x::toggle_reset()
         gpio_set_level(imu_config.io_wake, 1); // PS0 must be HIGH across reset to select SPI mode
 
     awaiting_first_hint = true; // no PS0/WAKE pulses until the BNO08x has selected SPI (see pulse_wake())
+    BNO08xSH2HAL::rx_discard(); // a packet received before the reset is stale
 
     gpio_set_level(imu_config.io_rst, 0); // set reset pin low
     vTaskDelay(HARD_RESET_DELAY_MS);      // 10ns min, set to larger delay to let things stabilize(Anton)

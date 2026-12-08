@@ -9,6 +9,7 @@
 #include "sh2.h"
 #include "sh2_SensorValue.h"
 #include "sh2_err.h"
+#include "sh2_hal.h"
 // esp-idf includes
 #include <esp_log.h>
 #include <esp_timer.h>
@@ -80,6 +81,8 @@ class BNO08xSH2HAL
         static uint32_t get_time_us(sh2_Hal_t* self);
         static void hal_cb(void* cookie, sh2_AsyncEvent_t* pEvent);
         static void sensor_event_cb(void* cookie, sh2_SensorEvent_t* event);
+        static bool rx_pending();
+        static void rx_discard();
 
     private:
         static BNO08x* imu;
@@ -87,6 +90,11 @@ class BNO08xSH2HAL
         static bool spi_wait_for_int();
         static uint16_t spi_read_sh2_packet_header(uint8_t* pBuffer);
         static int spi_read_sh2_packet_body(uint8_t* pBuffer, uint16_t packet_sz);
+
+        // A packet the BNO08x sent during a write (SPI is full duplex), held for the next spi_read().
+        alignas(4) static uint8_t rx_stash[SH2_HAL_MAX_TRANSFER_IN];
+        static volatile uint16_t rx_stash_len;
+        static uint32_t rx_stash_t_us;
 
         static const constexpr char* TAG = "BNO08xSH2HAL";
 };

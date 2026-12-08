@@ -31,14 +31,13 @@ bool BNO08xRpt::rpt_enable(uint32_t time_between_reports, sh2_SensorConfig_t sen
     }
     else
     {
-        EventGroupHandle_t en_grp = use_ext_evt_grp ? sync_ctx->evt_grp_rpt_en_ext : sync_ctx->evt_grp_rpt_en;
-        xEventGroupSetBits(en_grp, rpt_bit); // set the event group bit
-
-        vTaskDelay(30UL / portTICK_PERIOD_MS); // delay a bit to allow command to execute
-        period_us = time_between_reports;      // update the period
-        last_cfg = sensor_cfg;                 // remember full sensor_cfg for reset recovery
-
+        // Record the report as enabled before the settle delay: a BNO08x reset handled during the
+        // delay re-enables only reports already recorded here (re_enable_reports()), with this
+        // period and config.
         lock_user_data();
+        period_us = time_between_reports; // update the period
+        last_cfg = sensor_cfg;            // remember full sensor_cfg for reset recovery
+
         for (int i = 0; i < sync_ctx->en_report_ids.size(); i++)
         {
             if (sync_ctx->en_report_ids[i] == ID)
@@ -53,6 +52,11 @@ bool BNO08xRpt::rpt_enable(uint32_t time_between_reports, sh2_SensorConfig_t sen
             sync_ctx->en_report_ids.push_back(ID); // add report ID to enabled report IDs
 
         unlock_user_data();
+
+        EventGroupHandle_t en_grp = use_ext_evt_grp ? sync_ctx->evt_grp_rpt_en_ext : sync_ctx->evt_grp_rpt_en;
+        xEventGroupSetBits(en_grp, rpt_bit); // set the event group bit
+
+        vTaskDelay(30UL / portTICK_PERIOD_MS); // delay a bit to allow command to execute
 
         return true;
     }
