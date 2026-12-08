@@ -371,10 +371,11 @@ void BNO08x::handle_sensor_report(sh2_SensorValue_t* sensor_val)
     if (rpt_ID == SH2_RESERVED)
         return;
 
-    auto& rpt = usr_reports.at(rpt_ID);
-
-    if (rpt == nullptr)
+    auto it = usr_reports.find(rpt_ID);
+    if (it == usr_reports.end() || it->second == nullptr)
         return;
+
+    BNO08xRpt* rpt = it->second;
 
     // send report ids to cb_task for callback execution (only if this report is enabled)
     if (rpt->rpt_bit & xEventGroupGetBits(sync_ctx.evt_grp_rpt_en))
@@ -1202,7 +1203,8 @@ bool BNO08x::disable_all_reports()
     while (sync_ctx.en_report_ids.size() != 0 && (attempts < TOTAL_RPT_COUNT))
     {
         uint8_t rpt_ID = sync_ctx.en_report_ids.back();
-        BNO08xRpt* rpt = usr_reports.at(rpt_ID);
+        auto it = usr_reports.find(rpt_ID);
+        BNO08xRpt* rpt = (it != usr_reports.end()) ? it->second : nullptr;
         if (rpt == nullptr)
         {
             // clang-format off
@@ -1910,7 +1912,8 @@ esp_err_t BNO08x::re_enable_reports()
 
     for (const auto& rpt_ID : sync_ctx.en_report_ids)
     {
-        BNO08xRpt* rpt = usr_reports.at(rpt_ID);
+        auto it = usr_reports.find(rpt_ID);
+        BNO08xRpt* rpt = (it != usr_reports.end()) ? it->second : nullptr;
         if (rpt == nullptr)
         {
             // clang-format off
