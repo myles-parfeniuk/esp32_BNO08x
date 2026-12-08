@@ -2051,8 +2051,9 @@ void BNO08x::print_product_ids()
                 "                SW Build Number:  0x%" PRIx32 "\n\r"
                 "                SW Version Patch: 0x%" PRIx16 "\n\r"
                 "                ---------------------------\n\r",
-                i, product_IDs.entry->swPartNumber, product_IDs.entry->swVersionMajor, product_IDs.entry->swVersionMinor,
-                product_IDs.entry->swBuildNumber, product_IDs.entry->swVersionPatch);
+                i, product_IDs.entry[i].swPartNumber, product_IDs.entry[i].swVersionMajor,
+                product_IDs.entry[i].swVersionMinor, product_IDs.entry[i].swBuildNumber,
+                product_IDs.entry[i].swVersionPatch);
     }
 }
 
